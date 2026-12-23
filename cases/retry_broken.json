@@ -1,0 +1,36 @@
+{
+  "name": "retry_broken",
+  "setup": [
+    "CREATE TABLE invoice(base int, cents bigint)"
+  ],
+  "seeds": [
+    "INSERT INTO invoice VALUES(7,7)"
+  ],
+  "actors": {
+    "batch": [
+      {
+        "id": "start",
+        "op": "begin"
+      },
+      {
+        "id": "transform",
+        "sql": "UPDATE invoice SET cents=cents*100"
+      },
+      {
+        "id": "durable",
+        "op": "commit"
+      },
+      {
+        "id": "lost_ack",
+        "op": "crash"
+      },
+      {
+        "id": "redeliver",
+        "sql": "UPDATE invoice SET cents=cents*100"
+      }
+    ]
+  },
+  "checks": {
+    "exactly_once": "SELECT cents=base*100 AS ok,cents FROM invoice"
+  }
+}

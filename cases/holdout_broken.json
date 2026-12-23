@@ -1,0 +1,51 @@
+{
+  "name": "holdout_broken",
+  "setup": [
+    "CREATE TABLE delivery(id int PRIMARY KEY, old_slot text,new_slot text,revision int)"
+  ],
+  "seeds": [
+    "INSERT INTO delivery VALUES(1,'noon',NULL,41)"
+  ],
+  "actors": {
+    "backfill": [
+      {
+        "id": "read",
+        "sql": "SELECT old_slot, revision FROM delivery WHERE id=1",
+        "capture": true
+      },
+      {
+        "id": "audit",
+        "sql": "SELECT count(*) FROM delivery",
+        "optional": true
+      },
+      {
+        "id": "copy",
+        "sql": "UPDATE delivery SET new_slot=%s WHERE id=1",
+        "bind": [
+          "read.old_slot"
+        ]
+      }
+    ],
+    "writer": [
+      {
+        "id": "edit",
+        "sql": "UPDATE delivery SET old_slot='after lunch',new_slot='after lunch',revision=revision+1 WHERE id=1",
+        "after": [
+          "read"
+        ]
+      }
+    ],
+    "observer": [
+      {
+        "id": "heartbeat",
+        "sql": "SELECT 1",
+        "after": [
+          "read"
+        ]
+      }
+    ]
+  },
+  "checks": {
+    "agree": "SELECT old_slot IS NOT DISTINCT FROM new_slot AS ok,old_slot,new_slot FROM delivery WHERE id=1"
+  }
+}

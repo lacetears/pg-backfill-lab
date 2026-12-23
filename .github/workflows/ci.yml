@@ -1,0 +1,53 @@
+name: verify
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  postgres:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Locate PostgreSQL 16
+        run: |
+          if [ ! -x /usr/lib/postgresql/16/bin/initdb ]; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-16
+          fi
+          echo /usr/lib/postgresql/16/bin >> "$GITHUB_PATH"
+      - name: Install and test
+        run: |
+          postgres --version
+          python3 -m venv .venv
+          .venv/bin/python -m pip install -r dev.txt
+          .venv/bin/python -m backfill_lab doctor --json
+          make check
+      - name: Verify installed wheel outside the checkout
+        run: |
+          .venv/bin/python -m pip wheel --no-deps . -w dist
+          python3 -m venv "$RUNNER_TEMP/installed"
+          "$RUNNER_TEMP/installed/bin/pip" install dist/*.whl
+          cd "$RUNNER_TEMP"
+          installed/bin/pg-backfill-lab explore "$GITHUB_WORKSPACE/cases/stale_fixed.json"
+          rc=0
+          installed/bin/pg-backfill-lab explore "$GITHUB_WORKSPACE/cases/stale_broken.json" --reduce --out evidence || rc=$?
+          test "$rc" = 1
+          rc=0
+          installed/bin/pg-backfill-lab replay evidence/replay.json || rc=$?
+          test "$rc" = 1
+      - name: Test offline container
+        run: |
+          docker build -t pg-backfill-lab .
+          docker run --rm --network none pg-backfill-lab explore cases/stale_fixed.json
+          rc=0
+          docker run --rm --network none pg-backfill-lab explore cases/stale_broken.json || rc=$?
+          test "$rc" = 1

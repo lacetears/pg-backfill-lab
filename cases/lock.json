@@ -1,0 +1,39 @@
+{
+  "name": "lock",
+  "setup": [
+    "CREATE TABLE jobs(id int PRIMARY KEY, copied boolean NOT NULL DEFAULT false)",
+    "CREATE TABLE progress(last_id int NOT NULL)"
+  ],
+  "seeds": [
+    "INSERT INTO jobs(id) VALUES (10)",
+    "INSERT INTO progress VALUES (0)"
+  ],
+  "actors": {
+    "holder": [
+      {
+        "id": "start",
+        "op": "begin"
+      },
+      {
+        "id": "hold",
+        "sql": "UPDATE jobs SET copied=true"
+      },
+      {
+        "id": "end",
+        "op": "commit"
+      }
+    ],
+    "other": [
+      {
+        "id": "clash",
+        "sql": "UPDATE jobs SET copied=true",
+        "after": [
+          "hold"
+        ]
+      }
+    ]
+  },
+  "checks": {
+    "complete": "SELECT count(*)=0 AS ok, min(id) AS first_missing FROM jobs WHERE NOT copied"
+  }
+}

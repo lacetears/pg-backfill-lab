@@ -1,0 +1,6 @@
+{"version": 2, "width": 110, "height": 20, "title": "A backfill race and a guarded repair"}
+[1.3457989552989602e-05, "o", "$ python -m backfill_lab explore cases/stale_broken.json\r\n"]
+[1.1033984159876127, "o", "FAILURE  stale_broken  (exhaustive)\r\n4 tried, 2 passed, 2 failed, 0 inconclusive\r\nOrder space exhausted: True\r\nread -> audit -> edit -> copy\r\nRead at read: {\"old_slot\": \"morning\", \"revision\": 7}\r\nCheck same_slot: {\"ok\": false, \"old_slot\": \"evening\", \"new_slot\": \"morning\", \"revision\": 8}\r\n"]
+[1.1034344159998, "o", "$ python -m backfill_lab explore cases/stale_fixed.json\r\n"]
+[2.409549124975456, "o", "PASS  stale_fixed  (exhaustive)\r\n5 tried, 5 passed, 0 failed, 0 inconclusive\r\nOrder space exhausted: True\r\n"]
+[2.409575332974782, "o", "$ "]
