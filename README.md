@@ -1,10 +1,12 @@
 # pg-backfill-lab
 
-Test a PostgreSQL backfill while other sessions edit the same rows. The CLI runs valid statement orders in disposable databases and saves a small replay when a check fails.
+A customer changes a delivery from morning to evening. The edit commits. A backfill that read the order a moment earlier copies **morning** into the new column. Every query succeeds, and the two versions of the app now show different delivery times.
 
-## Try it
+This CLI runs SQL statements in different orders on a temporary PostgreSQL server. With `--out`, it saves the failing order and the values captured by each session.
 
-Use a non-root account on Linux or macOS, Python 3.11 or later, Make, and PostgreSQL 16 with initdb, pg_ctl, postgres and psql on PATH. No server needs to be running. From the repository root run
+## Reproduce the mismatch
+
+Run as a regular user on macOS or Linux with Python 3.11+, Make and PostgreSQL 16. Put `initdb`, `pg_ctl`, `postgres` and `psql` on your PATH. The lab starts its own server. Use trusted, synthetic fixtures only.
 
 ```sh
 make setup
@@ -12,63 +14,54 @@ make setup
 make demo
 ```
 
-The [broken case](cases/stale_broken.json) reads “morning” at revision 7. A customer changes both fields to “evening” at revision 8. The backfill then writes its cached “morning” into the new field. Every query succeeds.
+The first failure is intentional. The [broken backfill](cases/stale_broken.json) fails in two of four possible orders. Here's the row from the [recorded run](docs/demo.cast).
 
 ```text
-FAILURE  stale_broken  (exhaustive)
-4 tried, 2 passed, 2 failed, 0 inconclusive
+Read at read: {"old_slot": "morning", "revision": 7}
+Check same_slot: {"ok": false, "old_slot": "evening", "new_slot": "morning", "revision": 8}
 ```
 
-The [repair](cases/stale_fixed.json) checks the revision and revisits mismatches. All five orders pass. The demo checks both exit codes. [Terminal recording](docs/demo.cast)
+The [repair](cases/stale_fixed.json) checks the revision before copying and then revisits mismatched rows. That extra step creates a fifth possible order. All five pass.
 
-## Troubleshoot a failed run
+## Replay the race
 
-Run `.venv/bin/python -m backfill_lab doctor --json` for a setup report without starting a database. It checks the account, temporary directory access, driver, conflicting connection settings and PostgreSQL tools without printing paths or environment values. Exit 2 means setup needs attention. [Triage and escalation](docs/fixtures.md#triage)
-
-## Preserve a failure
-
-These first two commands each return 1 because they find a violation. Choose a fresh directory for each export. The last returns 0.
+Run these commands separately. Exit code 1 means the lab found the bug. Choose a new output directory if you've already saved this example.
 
 ```sh
 .venv/bin/python -m backfill_lab explore cases/stale_broken.json --reduce --out artifacts/stale
 .venv/bin/python -m backfill_lab replay artifacts/stale/replay.json
-.venv/bin/python -m backfill_lab explore cases/stale_fixed.json --json
 ```
 
-The bundle includes a full case, the smaller case, a trace and a labeled SQL transcript. Removing optional work shortened the example from four actor steps and four seeds to three actor steps and one seed. Actual row counts, captured values and failure diagnostics must survive reduction.
-
-## Architecture
+Open `artifacts/stale/sessions.sql`. The reducer removed three unrelated rows and an audit query. What's left is one seed row and three steps.
 
 ```mermaid
-flowchart LR
-    A[Fixture and checks] --> B[Dependency graph]
-    B --> C[Valid step orders]
-    C --> D[Independent actor connections]
-    D --> E[(Temporary PostgreSQL)]
-    E --> F[Committed-state assertions]
-    F --> G[JSON and terminal report]
-    F --> H[Re-execute smaller cases]
-    H --> D
-    H --> I[Replay bundle]
+sequenceDiagram
+    participant Batch
+    participant DB as PostgreSQL
+    participant Writer
+    Batch->>DB: Read the delivery window
+    DB-->>Batch: morning, revision 7
+    Writer->>DB: Set both fields to evening, revision 8
+    Batch->>DB: Copy cached morning into the new field
 ```
 
-The explorer switches sessions between statements. A lock timeout or unfinished search without a failure is inconclusive. Use trusted synthetic SQL only.
+The [reducer](backfill_lab/evidence.py) reruns each smaller case and compares the surviving steps. That matters when a deleted seed turns an update into a no-op but leaves the same final error. The [checkpoint regression](docs/design.md#evidence-and-reduction) covers this case.
 
-## Measured results
+## Troubleshoot a failed run
 
-The serial test missed the delivery race. Across five broken fixtures, all 15 replays on fresh clusters reproduced the failure. All 33 orders of their repairs and a separate safe control passed per isolation mode.
+- **Exit 1** means a data check failed. Compare `trace.json` with the expected row.
+- **Exit 2** means the input or execution failed. Run `.venv/bin/python -m backfill_lab doctor --json` to check local prerequisites.
+- **Exit 3** means the result is inconclusive. Check the search limit and lock waits before increasing the budget.
 
-For a 20-order fixture on an Apple M3 with PostgreSQL 16.16, five runs gave medians of 2,099 ms with fresh databases and 297 ms with fresh schemas. Schema isolation is opt-in because database-wide effects can survive between trials. See the [method, individual samples and limits](docs/benchmarks.md).
+A passing search covers the declared statement orders. The lab can't switch sessions halfway through a statement. See the [fixture guide](docs/fixtures.md) for transaction boundaries, retries and timeouts.
 
-A separate [legacy writer example](cases/skipped_broken.json) shows why a revision guard can still leave an empty field. The [repair](cases/skipped_fixed.json) schedules a sweep after old-only writes stop.
-
-## Container
-
-The image runs as the postgres OS user. The CLI creates its own cluster. No ports or database volumes are required.
+## Docker
 
 ```sh
 docker build -t pg-backfill-lab .
 docker run --rm --network none pg-backfill-lab explore cases/stale_fixed.json
 ```
 
-[Fixture format and exit codes](docs/fixtures.md) · [Design and decisions](docs/design.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Release notes](CHANGELOG.md) · [MIT license](LICENSE)
+For local development, `make check` runs the tests and static checks. In the [benchmark](docs/benchmarks.md), 15 of 15 cold replays reproduced the expected failures. Fresh schemas reduced the median time for 20 orders from 2.10 s to 0.30 s on an Apple M3. Fresh databases remain the default because database-wide changes can survive a schema reset.
+
+[Execution model](docs/design.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE)
